@@ -23779,14 +23779,17 @@ static NSMutableArray<NMV2IoSurfaceShadowRoot *> *nm_v2_collect_cpu_blit_shadow_
                 }
             }
         }
-        static const bool sDisableSyncResNoInv = []() {
-            const char *e = getenv("NATIVE_METAL_DISABLE_SYNC_RES_NO_INV");
+        // synchronizeResource is bidirectional: a flush only writes dirty GPU lines
+        // back to DRAM, while a CPU->GPU handoff also needs the stale UCHE lines
+        // dropped. Keep the invalidate unless a lab build explicitly opts out.
+        static const bool sSkipSyncResInvalidate = []() {
+            const char *e = getenv("NATIVE_METAL_SKIP_SYNC_RES_INVALIDATE");
             return e && e[0] != '\0' && e[0] != '0';
         }();
         nm_v2_note_sync_diag(g_nm_diag_sync_res);
         // GPU -> CPU synchronization only needs dirty GPU writes cleaned to DRAM (flush=1, inv=0);
         // avoid wiping 2 MiB L2 UCHE unless NATIVE_METAL_DISABLE_SYNC_RES_NO_INV=1 is set.
-        const int32_t rc = nm_v2_batch_barrier(_cmdBuf->_batch, 1u, sDisableSyncResNoInv ? 1u : 0u);
+        const int32_t rc = nm_v2_batch_barrier(_cmdBuf->_batch, 1u, sSkipSyncResInvalidate ? 0u : 1u);
         if (rc != NM_V2_OK) {
             NMV2_LOCK(_cmdBuf) {
                 if (!_cmdBuf->_error) _cmdBuf->_error = nm_make_error(rc, @"synchronizeResource barrier failed");
